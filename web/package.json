@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b --pretty false",
-    "test": "node --experimental-strip-types --test lead-list.test.mjs"
+    "test": "node --experimental-strip-types --test *.test.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.119.0",

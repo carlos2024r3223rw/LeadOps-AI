@@ -44,7 +44,7 @@ export async function buildApp(
     .split(",")
     .map((origin) => origin.trim())
     .filter(Boolean);
-  await app.register(cors, { origin: allowedOrigins });
+  await app.register(cors, { origin: allowedOrigins, methods: ["GET", "HEAD", "POST", "PATCH", "DELETE", "OPTIONS"] });
   await app.register(rateLimit, { global: false });
 
   async function protectedContext(request: FastifyRequest, reply: FastifyReply) {

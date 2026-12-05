@@ -29,6 +29,23 @@ test("health confirms safe demo delivery", async () => {
   await app.close();
 });
 
+test("browser preflight permits protected DELETE and PATCH requests", async () => {
+  const app = await buildApp(new DemoStore());
+  const origin = process.env.WEB_ORIGIN?.split(",")[0]?.trim() || "http://localhost:5173";
+  for (const method of ["DELETE", "PATCH"]) {
+    const response = await app.inject({
+      method: "OPTIONS",
+      url: "/v1/leads/00000000-0000-0000-0000-000000000000",
+      headers: { origin, "access-control-request-method": method, "access-control-request-headers": "authorization" },
+    });
+    assert.equal(response.statusCode, 204);
+    assert.equal(response.headers["access-control-allow-origin"], origin);
+    assert.match(String(response.headers["access-control-allow-methods"]), new RegExp(method));
+    assert.match(String(response.headers["access-control-allow-headers"]), /authorization/i);
+  }
+  await app.close();
+});
+
 test("system checks require access and keep the demo isolated", async () => {
   const app = await buildApp(new DemoStore());
   const anonymous = await app.inject({ method: "GET", url: "/v1/system/checks" });
