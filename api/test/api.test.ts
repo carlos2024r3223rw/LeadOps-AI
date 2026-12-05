@@ -4,6 +4,7 @@ import { buildApp } from "../src/app.js";
 import { DemoStore } from "../src/store.js";
 import { createRawMessage } from "../src/gmail.js";
 import { N8nDispatcher } from "../src/n8n.js";
+import vercelHandler from "../index.js";
 
 const validLead = {
   name: "Carlos Méndez",
@@ -27,6 +28,26 @@ test("health confirms safe demo delivery", async () => {
   assert.equal(response.statusCode, 200);
   assert.deepEqual(response.json(), { status: "ok", mode: "demo", storage: "memory", delivery: "simulated", orchestration: "inline" });
   await app.close();
+});
+
+test("Vercel health shortcut includes CORS for allowed web origins only", async () => {
+  const allowed = process.env.WEB_ORIGIN?.split(",")[0]?.trim() || "http://localhost:5173";
+  async function health(origin: string) {
+    const headers = new Map<string, string>();
+    const response = {
+      statusCode: 0,
+      setHeader(name: string, value: string) { headers.set(name, value); },
+      end(_body: string) {},
+    };
+    await vercelHandler({ method: "GET", url: "/health", headers: { origin } }, response);
+    return { status: response.statusCode, headers };
+  }
+  const accepted = await health(allowed);
+  assert.equal(accepted.status, 200);
+  assert.equal(accepted.headers.get("access-control-allow-origin"), allowed);
+  assert.equal(accepted.headers.get("vary"), "Origin");
+  const rejected = await health("https://not-allowed.example");
+  assert.equal(rejected.headers.has("access-control-allow-origin"), false);
 });
 
 test("browser preflight permits protected DELETE and PATCH requests", async () => {

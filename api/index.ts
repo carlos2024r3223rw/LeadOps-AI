@@ -18,6 +18,13 @@ export default async function handler(request: any, response: any) {
   try {
     const pathname = String(request.url ?? "/").split("?")[0];
     if (request.method === "GET" && pathname === "/health") {
+      const origin = request.headers?.origin;
+      const allowedOrigins = (process.env.WEB_ORIGIN ?? "http://localhost:5173")
+        .split(",").map((value) => value.trim());
+      if (typeof origin === "string" && allowedOrigins.includes(origin)) {
+        response.setHeader("access-control-allow-origin", origin);
+        response.setHeader("vary", "Origin");
+      }
       response.statusCode = 200;
       response.setHeader("content-type", "application/json");
       response.end(JSON.stringify(healthPayload()));
