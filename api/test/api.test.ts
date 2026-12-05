@@ -176,6 +176,58 @@ test("the private inbox rejects anonymous access", async () => {
   await app.close();
 });
 
+test("only portfolio administrators can delete leads; demo and anonymous sessions cannot", async () => {
+  const store = new DemoStore();
+  const authenticate = async (header: string | undefined) => header === "Bearer admin-test"
+    ? { id: "admin-test", role: "portfolio_admin" as const }
+    : header === "Bearer operator-test" ? { id: "operator-test", role: "lead_operator" as const } : undefined;
+  const app = await buildApp(store, undefined, undefined, authenticate);
+  const created = await app.inject({ method: "POST", url: "/v1/public/leads", payload: { ...validLead, idempotencyKey: "delete-test-001" } });
+  const id = created.json().data.id as string;
+  const path = `/v1/leads/${id}`;
+  const demoHeaders = await createDemoAccess(app);
+
+  assert.equal((await app.inject({ method: "DELETE", url: path })).statusCode, 401);
+  assert.equal((await app.inject({ method: "DELETE", url: path, headers: demoHeaders })).statusCode, 403);
+  assert.equal((await app.inject({ method: "DELETE", url: path, headers: { authorization: "Bearer operator-test" } })).statusCode, 403);
+  assert.ok(store.get(id));
+
+  const adminHeaders = { authorization: "Bearer admin-test" };
+  assert.equal((await app.inject({ method: "DELETE", url: path, headers: adminHeaders })).statusCode, 200);
+  assert.equal(store.get(id), undefined);
+  assert.equal((await app.inject({ method: "GET", url: "/v1/leads", headers: adminHeaders })).json().data.some((lead: { id: string }) => lead.id === id), false);
+  assert.equal((await app.inject({ method: "DELETE", url: path, headers: adminHeaders })).statusCode, 404);
+  assert.equal((await app.inject({ method: "DELETE", url: "/v1/leads/not-a-uuid", headers: adminHeaders })).statusCode, 400);
+  await app.close();
+});
+
+test("deleting one lead clears its related demo state without changing other leads", () => {
+  const store = new DemoStore();
+  const other = store.get("lead_demo_002");
+  const target = store.get("lead_demo_001");
+  assert.ok(target?.activities.length && target.executions.length);
+  assert.equal(store.delete(target.id), true);
+  const snapshot = store.snapshot();
+  assert.equal(snapshot.leads.some((lead) => lead.id === target.id), false);
+  assert.deepEqual(store.get("lead_demo_002"), other);
+});
+
+test("a failed deletion leaves the lead available", async () => {
+  class FailingStore extends DemoStore {
+    override delete(_id: string): boolean { throw new Error("Database deletion failed"); }
+  }
+  const store = new FailingStore();
+  const app = await buildApp(store, undefined, undefined, async (header) => header === "Bearer admin-test" ? { id: "admin-test", role: "portfolio_admin" } : undefined);
+  const created = await app.inject({ method: "POST", url: "/v1/public/leads", payload: { ...validLead, idempotencyKey: "delete-failure-001" } });
+  const id = created.json().data.id as string;
+  const headers = { authorization: "Bearer admin-test" };
+  const deletion = await app.inject({ method: "DELETE", url: `/v1/leads/${id}`, headers });
+  assert.equal(deletion.statusCode, 500);
+  assert.ok(store.get(id));
+  assert.equal((await app.inject({ method: "GET", url: `/v1/leads/${id}`, headers })).statusCode, 200);
+  await app.close();
+});
+
 test("demo sessions are isolated", async () => {
   const app = await buildApp(new DemoStore());
   const firstHeaders = await createDemoAccess(app);

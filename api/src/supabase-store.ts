@@ -141,6 +141,12 @@ export class SupabaseStore implements LeadStore {
     return result.data ? (await this.hydrate([result.data as Row]))[0] : undefined;
   }
 
+  async delete(id: string): Promise<boolean> {
+    const result = await this.client.rpc("delete_lead_cascade", { target_lead_id: id });
+    if (result.error) throw databaseError("delete lead", result.error);
+    return result.data === true;
+  }
+
   async create(input: LeadInput): Promise<{ lead: Lead; duplicate: boolean }> {
     const normalizedKey = input.idempotencyKey.trim().toLowerCase();
     const existing = await this.client.from("lead_requests").select("lead_id").eq("idempotency_key", normalizedKey).maybeSingle();

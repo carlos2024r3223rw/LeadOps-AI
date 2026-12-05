@@ -68,6 +68,7 @@ export const api = {
   currentAccess: () => request<{ data: { mode: "admin" | "demo"; role: string; email?: string } }>("/v1/auth/me"),
   listLeads: () => request<{ data: Lead[] }>("/v1/leads"),
   getLead: (id: string) => request<{ data: Lead }>(`/v1/leads/${id}`),
+  deleteLead: (id: string) => request<{ data: { deleted: true } }>(`/v1/leads/${id}`, { method: "DELETE" }),
   createPublicLead: (body: Record<string, string>) => request<{ data: Lead; duplicate: boolean }>("/v1/public/leads", { method: "POST", body: JSON.stringify(body) }),
   createLead: (body: Record<string, string>) => request<{ data: Lead; duplicate: boolean }>("/v1/leads", { method: "POST", body: JSON.stringify(body) }),
   processLead: (id: string) => request<{ data: Lead }>(`/v1/leads/${id}/process`, { method: "POST" }),

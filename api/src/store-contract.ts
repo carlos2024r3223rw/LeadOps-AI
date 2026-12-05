@@ -15,4 +15,5 @@ export interface LeadStore {
   updateDraft(id: string, subject: string, body: string): Awaitable<Lead | undefined>;
   approveAndSend(id: string, actor?: DeliveryActor): Awaitable<{ lead?: Lead; duplicate: boolean }>;
   discard(id: string): Awaitable<Lead | undefined>;
+  delete(id: string): Awaitable<boolean>;
 }

@@ -120,6 +120,21 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .detail-head h2 { margin: 4px 0 2px; font: 700 17px "Manrope"; letter-spacing: -.35px; }
 .detail-head p { margin: 0; color: #82908c; font-size: 9px; }
 .detail-head-actions { display: flex; align-items: center; gap: 8px; }
+.lead-menu-wrap { position: relative; }
+.lead-menu { position: absolute; top: calc(100% + 5px); right: 0; z-index: 12; min-width: 170px; padding: 5px; border: 1px solid var(--line); border-radius: 9px; background: #fff; box-shadow: 0 12px 32px rgba(14, 42, 37, .16); }
+.lead-menu button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px; border: 0; border-radius: 6px; background: transparent; color: #a23e36; text-align: left; cursor: pointer; font: inherit; font-size: 11px; }
+.lead-menu button:hover, .lead-menu button:focus-visible { background: #fff0ed; }
+.confirm-overlay { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 16px; background: rgba(6, 29, 25, .58); }
+.confirm-dialog { width: min(100%, 440px); padding: 25px; border-radius: 14px; background: #fff; box-shadow: 0 24px 70px rgba(0, 0, 0, .24); }
+.confirm-icon { display: inline-grid; place-items: center; width: 43px; height: 43px; border-radius: 10px; color: #a23e36; background: #fff0ed; }
+.confirm-dialog h3 { margin: 15px 0 7px; color: var(--ink); font-size: 18px; }
+.confirm-dialog p { margin: 0; color: #667b75; line-height: 1.6; font-size: 12px; }
+.confirm-actions { display: flex; justify-content: flex-end; gap: 9px; flex-wrap: wrap; margin-top: 24px; }
+.danger-confirm { background: #a43f37; color: #fff; border: 1px solid #a43f37; }
+.danger-confirm:hover { background: #8d312a; }
+.workspace-notice { display: flex; align-items: center; gap: 9px; margin: 12px 20px 0; padding: 11px 13px; border: 1px solid #b9dccd; border-radius: 8px; background: #effaf3; color: #28684c; font-size: 12px; }
+.workspace-notice button { margin-left: auto; border: 0; background: transparent; color: inherit; cursor: pointer; }
+@media (max-width: 600px) { .confirm-dialog { padding: 20px; } .confirm-actions .button { flex: 1 1 100%; justify-content: center; } .error-banner { flex-wrap: wrap; } .error-banner > .button { width: 100%; justify-content: center; } }
 .detail-back { display: none; }
 .detail-tabs { display: flex; gap: 24px; height: 43px; padding: 0 22px; border-bottom: 1px solid var(--line); }
 .detail-tabs button { position: relative; border: 0; color: #7c8985; background: none; font-size: 10px; font-weight: 700; cursor: pointer; }

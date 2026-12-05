@@ -107,4 +107,9 @@ class PersistedDemoStore implements LeadStore {
     if (lead) await this.save();
     return lead;
   }
+  async delete(id: string) {
+    const deleted = this.store.delete(id);
+    if (deleted) await this.save();
+    return deleted;
+  }
 }

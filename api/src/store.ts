@@ -268,5 +268,12 @@ export class DemoStore implements LeadStore {
     lead.activities.push(activity("lead.discarded", "Lead descartado", "Decisión registrada por Admin Demo", "warning"));
     return lead;
   }
+
+  delete(id: string): boolean {
+    if (!this.leads.delete(id)) return false;
+    for (const [key, leadId] of this.requestKeys) if (leadId === id) this.requestKeys.delete(key);
+    for (const key of this.sendKeys.keys()) if (key.startsWith(`send:${id}:`)) this.sendKeys.delete(key);
+    return true;
+  }
 }
 

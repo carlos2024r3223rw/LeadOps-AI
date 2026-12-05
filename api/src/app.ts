@@ -35,6 +35,7 @@ export async function buildApp(
   store?: LeadStore,
   gmail: GmailService | undefined = createConfiguredGmailService(),
   n8n: LeadWorkflowDispatcher = createConfiguredN8nDispatcher(),
+  authenticate: typeof authorizeAdmin = authorizeAdmin,
 ) {
   const app = Fastify({ logger: false });
   const configuredStore = store ?? createConfiguredStore(gmail);
@@ -54,7 +55,7 @@ export async function buildApp(
       await reply.code(401).send({ error: "Demo session expired" });
       return undefined;
     }
-    const user = await authorizeAdmin(request.headers.authorization);
+    const user = await authenticate(request.headers.authorization);
     if (user) return { store: configuredStore, mode: "admin" as const, user };
     await reply.code(401).send({ error: "Authentication required" });
     return undefined;
@@ -96,7 +97,7 @@ export async function buildApp(
   app.get("/v1/auth/me", async (request, reply) => {
     const demoSessionId = request.headers["x-demo-session"];
     if (typeof demoSessionId === "string" && await demoSessions.get(demoSessionId)) return { data: { mode: "demo", role: "demo_visitor" } };
-    const user = await authorizeAdmin(request.headers.authorization);
+    const user = await authenticate(request.headers.authorization);
     return user ? { data: { mode: "admin", ...user } } : reply.code(401).send({ error: "Authentication required" });
   });
   app.get("/v1/leads", async (request, reply) => {
@@ -108,6 +109,15 @@ export async function buildApp(
     if (!context) return;
     const lead = await context.store.get(request.params.id);
     return lead ? { data: lead } : reply.code(404).send({ error: "Lead not found" });
+  });
+  app.delete<{ Params: { id: string } }>("/v1/leads/:id", async (request, reply) => {
+    const context = await protectedContext(request, reply);
+    if (!context) return;
+    if (context.mode !== "admin" || context.user.role !== "portfolio_admin") return reply.code(403).send({ error: "Administrator access required" });
+    const parsed = z.uuid().safeParse(request.params.id);
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid lead ID" });
+    const deleted = await configuredStore.delete(parsed.data);
+    return deleted ? { data: { deleted: true } } : reply.code(404).send({ error: "Lead not found" });
   });
   app.post("/v1/public/leads", { config: { rateLimit: { max: 5, timeWindow: "1 hour" } } }, async (request, reply) => {
     const parsed = leadSchema.safeParse(request.body);

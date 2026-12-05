@@ -2,12 +2,14 @@ import { createContext, useContext, useEffect, useMemo, useState, type FormEvent
 import {
   Activity, ArrowLeft, ArrowRight, Bot, Check, CheckCircle2, ChevronDown, CircleDollarSign,
   Clock3, Database, FileText, Inbox, LayoutDashboard, LockKeyhole, LogIn, LogOut, Menu,
-  MoreHorizontal, Play, RefreshCw, Search, Send, Settings, ShieldCheck, Sparkles,
+  MoreHorizontal, Play, RefreshCw, Search, Send, Settings, ShieldCheck, Sparkles, Trash2,
   TriangleAlert, UserRound, UsersRound, X, XCircle,
 } from "lucide-react";
 import { api, clearApiAccess, useAdminToken, useDemoSession, type GmailStatus, type SystemChecks, type SystemHealth } from "./api";
 import { supabase } from "./supabase";
 import type { Lead, LeadStatus } from "./types";
+import { removeLeadFromWorkspace } from "./lead-list";
+import { canDeleteLead, privateRoleFromAccess, type PrivateRole } from "./permissions";
 
 type View = "inbox" | "summary" | "form" | "executions" | "team" | "settings" | "onboarding";
 type AccessMode = "loading" | "guest" | "demo" | "admin";
@@ -84,13 +86,15 @@ function EmptyDetail() {
   return <div className="empty-detail"><div><Bot size={28} /></div><h3>{bilingual(language, "Selecciona un lead", "Select a lead")}</h3><p>{bilingual(language, "Abre una solicitud para revisar el análisis, editar el borrador y aprobar el envío.", "Open an inquiry to review the analysis, edit the draft, and approve delivery.")}</p></div>;
 }
 
-function LeadDetail({ lead, onClose, onUpdated, mode }: { lead: Lead; onClose: () => void; onUpdated: (lead: Lead) => void; mode: "demo" | "admin" }) {
+function LeadDetail({ lead, onClose, onUpdated, onDeleted, mode, canDelete }: { lead: Lead; onClose: () => void; onUpdated: (lead: Lead) => void; onDeleted: (lead: Lead) => void; mode: "demo" | "admin"; canDelete: boolean }) {
   const { language } = useLanguage();
   const [subject, setSubject] = useState(lead.draft?.subject ?? "");
   const [body, setBody] = useState(lead.draft?.body ?? "");
   const [tab, setTab] = useState<"review" | "activity">("review");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   useEffect(() => { setSubject(lead.draft?.subject ?? ""); setBody(lead.draft?.body ?? ""); setTab("review"); }, [lead.id, lead.draft?.version]);
 
   async function action(name: string, run: () => Promise<{ data: Lead }>) {
@@ -98,13 +102,31 @@ function LeadDetail({ lead, onClose, onUpdated, mode }: { lead: Lead; onClose: (
     try { const result = await run(); onUpdated(result.data); } catch (err) { setError(err instanceof Error ? err.message : "Ocurrió un error"); } finally { setBusy(null); }
   }
 
+  async function deleteLead() {
+    setBusy("delete"); setError("");
+    try {
+      await api.deleteLead(lead.id);
+      setConfirmDelete(false);
+      onDeleted(lead);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : bilingual(language, "No se pudo eliminar el lead.", "Could not delete the lead."));
+    } finally { setBusy(null); }
+  }
+
+  useEffect(() => {
+    if (!confirmDelete) return;
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === "Escape" && !busy) setConfirmDelete(false); };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [confirmDelete, busy]);
+
   const lastExecution = lead.executions.at(-1);
   const deliveryFailure = lead.status === "failed" && Boolean(lead.draft && lead.approvedAt);
   return <section className="detail-panel">
     <div className="detail-head">
       <button className="icon-button detail-back" onClick={onClose} aria-label="Cerrar detalle"><ArrowLeft size={20} /></button>
       <div><span className="eyebrow">{lead.reference}</span><h2>{lead.name}</h2><p>{lead.company || "Sin empresa"} · {lead.email}</p></div>
-      <div className="detail-head-actions"><StatusPill status={lead.status} /><button className="icon-button"><MoreHorizontal size={20} /></button></div>
+      <div className="detail-head-actions"><StatusPill status={lead.status} />{canDelete && <div className="lead-menu-wrap"><button className="icon-button" type="button" aria-label={bilingual(language, "Opciones del lead", "Lead options")} aria-expanded={menuOpen} aria-haspopup="menu" onClick={() => setMenuOpen((open) => !open)}><MoreHorizontal size={20} /></button>{menuOpen && <div className="lead-menu" role="menu"><button type="button" role="menuitem" onClick={() => { setMenuOpen(false); setConfirmDelete(true); setError(""); }}><Trash2 size={16}/>{bilingual(language, "Eliminar lead", "Delete lead")}</button></div>}</div>}</div>
     </div>
     <div className="detail-tabs"><button className={tab === "review" ? "active" : ""} onClick={() => setTab("review")}>{bilingual(language, "Revisión", "Review")}</button><button className={tab === "activity" ? "active" : ""} onClick={() => setTab("activity")}>{bilingual(language, "Actividad", "Activity")} <span>{lead.activities.length}</span></button></div>
     <div className="detail-scroll">
@@ -129,6 +151,7 @@ function LeadDetail({ lead, onClose, onUpdated, mode }: { lead: Lead; onClose: (
       </> : <ActivityTimeline lead={lead} />}
       {error && <div className="inline-error">{error}</div>}
     </div>
+    {confirmDelete && <div className="confirm-overlay" role="presentation"><div className="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="delete-lead-title" aria-describedby="delete-lead-description"><span className="confirm-icon"><Trash2 size={22}/></span><h3 id="delete-lead-title">{bilingual(language, "¿Eliminar este lead?", "Delete this lead?")}</h3><p id="delete-lead-description">{bilingual(language, `Eliminarás permanentemente a ${lead.name} y su historial, evaluaciones, borradores y registros de envío. Esta acción no se puede deshacer. Los correos ya enviados no se recuperan ni se cancelan.`, `You will permanently delete ${lead.name} and its history, assessments, drafts, and delivery records. This cannot be undone. Already sent emails cannot be recalled or cancelled.`)}</p>{error && <div className="inline-error" role="alert">{error}</div>}<div className="confirm-actions"><button className="button secondary" type="button" disabled={!!busy} onClick={() => { setConfirmDelete(false); setError(""); }}>{bilingual(language, "Cancelar", "Cancel")}</button><button className="button danger-confirm" type="button" disabled={!!busy} onClick={deleteLead}>{busy === "delete" ? bilingual(language, "Eliminando…", "Deleting…") : bilingual(language, "Eliminar permanentemente", "Delete permanently")}</button></div></div></div>}
   </section>;
 }
 
@@ -241,6 +264,13 @@ function OnboardingView({ mode, onView }: { mode: "demo" | "admin"; onView: (vie
   const [healthError, setHealthError] = useState("");
   const [checksError, setChecksError] = useState("");
   const [checks, setChecks] = useState<SystemChecks>();
+  const [checkingAgain, setCheckingAgain] = useState(false);
+  async function wakeAndRecheck() {
+    setCheckingAgain(true); setChecksError("");
+    try { const result = await api.systemChecks(); setChecks(result.data); }
+    catch (error) { setChecksError(error instanceof Error ? error.message : "System checks unavailable"); }
+    finally { setCheckingAgain(false); }
+  }
   useEffect(() => {
     api.health().then(setHealth).catch((error) => setHealthError(error instanceof Error ? error.message : "API unavailable"));
     if (mode === "admin") {
@@ -259,7 +289,7 @@ function OnboardingView({ mode, onView }: { mode: "demo" | "admin"; onView: (vie
     {healthError && <div className="error-banner"><TriangleAlert size={18}/><div><strong>{bilingual(language,"La API no responde","API unavailable")}</strong><span>{healthError}</span></div></div>}
     {checksError && <div className="error-banner"><TriangleAlert size={18}/><div><strong>{bilingual(language,"No se pudieron comprobar las integraciones","Could not check integrations")}</strong><span>{checksError}</span></div></div>}
     {mode === "admin" && checks?.storage === "unavailable" && <div className="error-banner" role="alert"><TriangleAlert size={18}/><div><strong>{bilingual(language,"Supabase no responde","Supabase unavailable")}</strong><span>{bilingual(language,"Revisa el estado del proyecto y las credenciales en la API.","Check the project status and API credentials.")}</span></div></div>}
-    {mode === "admin" && checks?.orchestration === "sleeping_or_unavailable" && <div className="error-banner" role="status"><TriangleAlert size={18}/><div><strong>{bilingual(language,"n8n está dormido o no responde","n8n is asleep or unavailable")}</strong><span>{bilingual(language,"Render puede despertarlo; mientras tanto el procesamiento alternativo sigue disponible.","Render may wake it; inline processing remains available meanwhile.")}</span></div></div>}
+    {mode === "admin" && checks?.orchestration === "sleeping_or_unavailable" && <div className="error-banner" role="status"><TriangleAlert size={18}/><div><strong>{bilingual(language,"n8n está dormido o no responde","n8n is asleep or unavailable")}</strong><span>{bilingual(language,"La comprobación solicita /healthz y puede despertar Render. El arranque puede tardar; vuelve a comprobarlo.","The check requests /healthz and may wake Render. Startup can take time; check again.")}</span></div><button className="button secondary compact" type="button" disabled={checkingAgain} onClick={wakeAndRecheck}><RefreshCw size={15}/>{checkingAgain ? bilingual(language,"Comprobando…","Checking…") : bilingual(language,"Despertar y comprobar","Wake and check")}</button></div>}
     <div className="setup-grid">{steps.map((step, index) => <article className="page-card setup-step" key={step.title}><span className="setup-index">0{index+1}</span><div><h2>{step.title}</h2><p>{step.detail}</p></div><span className={`data-badge ${step.status === "simulated" ? "simulated" : step.status === "pending" ? "pending" : ""}`}>{step.status === "simulated" ? bilingual(language,"Simulado","Simulated") : step.status === "configured" ? bilingual(language,"Configurado","Configured") : step.status === "available" ? bilingual(language,"Disponible","Available") : bilingual(language,"Pendiente","Pending")}</span>{step.title === "Gmail" && mode === "admin" && <button className="button secondary compact" onClick={() => onView("settings")}>{bilingual(language,"Abrir configuración","Open settings")}</button>}</article>)}</div>
     <div className="page-card setup-next"><h2>{bilingual(language,"Prueba el recorrido","Try the flow")}</h2><p>{bilingual(language,"Crea un lead, abre su evaluación en la bandeja, edita el borrador y aprueba. En la demo el correo es siempre simulado.","Create a lead, review its assessment in the inbox, edit the draft and approve it. Email is always simulated in the demo.")}</p><button className="button primary compact" onClick={() => onView("form")}>{bilingual(language,"Crear lead de prueba","Create a test lead")}</button></div>
   </section>;
@@ -324,16 +354,19 @@ function LoadingAccess() {
 }
 
 function AppContent() {
+  const { language } = useLanguage();
   const [view, setView] = useState<View>("onboarding");
   const [access, setAccess] = useState<AccessMode>("loading");
   const [guestPage, setGuestPage] = useState<"landing" | "login" | "form">("landing");
   const [accessError, setAccessError] = useState("");
   const [startingDemo, setStartingDemo] = useState(false);
   const [userEmail, setUserEmail] = useState<string>();
+  const [privateRole, setPrivateRole] = useState<PrivateRole>();
   const [leads, setLeads] = useState<Lead[]>([]);
   const [selectedId, setSelectedId] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [notice, setNotice] = useState("");
   const selected = useMemo(() => leads.find((lead) => lead.id === selectedId), [leads, selectedId]);
 
   useEffect(() => {
@@ -344,7 +377,7 @@ function AppContent() {
         useAdminToken(session.access_token);
         try {
           const current = await api.currentAccess();
-          if (!cancelled) { setUserEmail(current.data.email); setAccess("admin"); return; }
+          if (!cancelled) { setUserEmail(current.data.email); setPrivateRole(privateRoleFromAccess(current.data.mode, current.data.role)); setAccess("admin"); return; }
         } catch {
           await supabase?.auth.signOut();
           if (!cancelled) setAccessError("Tu cuenta existe, pero todavía no tiene permiso de administrador.");
@@ -353,18 +386,18 @@ function AppContent() {
       const savedDemo = sessionStorage.getItem("leadops_demo_session");
       if (savedDemo) {
         useDemoSession(savedDemo);
-        try { await api.currentAccess(); if (!cancelled) { setAccess("demo"); return; } } catch { sessionStorage.removeItem("leadops_demo_session"); }
+        try { await api.currentAccess(); if (!cancelled) { setPrivateRole(undefined); setAccess("demo"); return; } } catch { sessionStorage.removeItem("leadops_demo_session"); }
       }
       clearApiAccess();
-      if (!cancelled) setAccess("guest");
+      if (!cancelled) { setPrivateRole(undefined); setAccess("guest"); }
     }
     void restoreAccess();
     const listener = supabase?.auth.onAuthStateChange((_event, session) => {
       if (!session || cancelled) return;
       window.setTimeout(async () => {
         useAdminToken(session.access_token);
-        try { const current = await api.currentAccess(); if (!cancelled) { setUserEmail(current.data.email); setAccess("admin"); setGuestPage("landing"); } }
-        catch { if (!cancelled) { setAccessError("La cuenta no tiene un rol autorizado."); setAccess("guest"); setGuestPage("login"); } }
+        try { const current = await api.currentAccess(); if (!cancelled) { setUserEmail(current.data.email); setPrivateRole(privateRoleFromAccess(current.data.mode, current.data.role)); setAccess("admin"); setGuestPage("landing"); } }
+        catch { if (!cancelled) { setPrivateRole(undefined); setAccessError("La cuenta no tiene un rol autorizado."); setAccess("guest"); setGuestPage("login"); } }
       }, 0);
     });
     return () => { cancelled = true; listener?.data.subscription.unsubscribe(); };
@@ -382,7 +415,7 @@ function AppContent() {
       const result = await api.startDemo();
       sessionStorage.setItem("leadops_demo_session", result.data.sessionId);
       useDemoSession(result.data.sessionId);
-      setView("onboarding"); setSelectedId(undefined); setAccess("demo");
+      setView("onboarding"); setSelectedId(undefined); setPrivateRole(undefined); setAccess("demo");
     } catch (error) { setAccessError(error instanceof Error ? error.message : "No se pudo iniciar la demo"); }
     finally { setStartingDemo(false); }
   }
@@ -391,10 +424,15 @@ function AppContent() {
     const previous = access;
     sessionStorage.removeItem("leadops_demo_session"); clearApiAccess();
     if (previous === "admin") await supabase?.auth.signOut();
-    setLeads([]); setSelectedId(undefined); setUserEmail(undefined); setAccess("guest"); setGuestPage("landing");
+    setLeads([]); setSelectedId(undefined); setUserEmail(undefined); setPrivateRole(undefined); setAccess("guest"); setGuestPage("landing");
   }
 
   function upsert(updated: Lead) { setLeads((current) => [updated, ...current.filter((lead) => lead.id !== updated.id)]); setSelectedId(updated.id); }
+  function onDeleted(deleted: Lead) {
+    setLeads((current) => removeLeadFromWorkspace(current, selectedId, deleted.id).leads);
+    setSelectedId((current) => current === deleted.id ? undefined : current);
+    setNotice(bilingual(language, `Se eliminó permanentemente a ${deleted.name}.`, `${deleted.name} was permanently deleted.`));
+  }
 
   if (access === "loading") return <LoadingAccess/>;
   if (access === "guest") {
@@ -410,8 +448,8 @@ function AppContent() {
   else if (view === "executions") page = <ExecutionsView leads={leads}/>;
   else if (view === "team") page = <TeamView mode={access} userEmail={userEmail}/>;
   else if (view === "settings") page = <SettingsView mode={access}/>;
-  else page = <main className={`workspace ${selected ? "detail-open" : ""}`}><InboxView leads={leads} loading={loading} selected={selected} onSelect={(lead) => setSelectedId(lead.id)}/>{selected ? <LeadDetail lead={selected} onClose={() => setSelectedId(undefined)} onUpdated={upsert} mode={access}/> : <EmptyDetail/>}</main>;
-  return <div className="app-shell"><Sidebar view={view} onView={setView} open={menuOpen} onClose={() => setMenuOpen(false)} mode={access} userEmail={userEmail} onLogout={logout} reviewCount={reviewCount}/><div className="app-main"><Header onMenu={() => setMenuOpen(true)} onNew={() => setView("form")} mode={access}/>{page}</div></div>;
+  else page = <main className={`workspace ${selected ? "detail-open" : ""}`}><InboxView leads={leads} loading={loading} selected={selected} onSelect={(lead) => setSelectedId(lead.id)}/>{selected ? <LeadDetail key={selected.id} lead={selected} onClose={() => setSelectedId(undefined)} onUpdated={upsert} onDeleted={onDeleted} mode={access} canDelete={canDeleteLead(access, privateRole)}/> : <EmptyDetail/>}</main>;
+  return <div className="app-shell"><Sidebar view={view} onView={setView} open={menuOpen} onClose={() => setMenuOpen(false)} mode={access} userEmail={userEmail} onLogout={logout} reviewCount={reviewCount}/><div className="app-main"><Header onMenu={() => setMenuOpen(true)} onNew={() => setView("form")} mode={access}/>{notice && <div className="workspace-notice" role="status"><CheckCircle2 size={17}/>{notice}<button type="button" aria-label={bilingual(language, "Cerrar aviso", "Dismiss notice")} onClick={() => setNotice("")}><X size={15}/></button></div>}{page}</div></div>;
 }
 
 export default function App() {
