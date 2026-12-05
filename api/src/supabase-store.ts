@@ -39,6 +39,11 @@ export class SupabaseStore implements LeadStore {
     });
   }
 
+  async checkConnection(): Promise<boolean> {
+    const { error } = await this.client.from("leads").select("id").limit(1);
+    return !error;
+  }
+
   private async hydrate(rows: Row[]): Promise<Lead[]> {
     if (!rows.length) return [];
     const ids = rows.map((row) => row.id as string);

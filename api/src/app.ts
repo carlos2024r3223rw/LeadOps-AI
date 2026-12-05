@@ -2,7 +2,7 @@ import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
 import rateLimit from "@fastify/rate-limit";
 import { z } from "zod";
-import { createConfiguredStore } from "./supabase-store.js";
+import { createConfiguredStore, SupabaseStore } from "./supabase-store.js";
 import type { LeadStore } from "./store-contract.js";
 import { authorizeAdmin } from "./auth.js";
 import { DemoSessions } from "./demo-sessions.js";
@@ -75,8 +75,10 @@ export async function buildApp(
     const context = await protectedContext(request, reply);
     if (!context) return;
     if (context.mode === "demo") return { data: { storage: "simulated", orchestration: "simulated" } };
-    let storage: "available" | "unavailable" = "available";
-    try { await configuredStore.list(); } catch { storage = "unavailable"; }
+    let storage: "available" | "unavailable" = "unavailable";
+    if (configuredStore instanceof SupabaseStore) {
+      try { storage = await configuredStore.checkConnection() ? "available" : "unavailable"; } catch { /* Connection unavailable. */ }
+    }
     let orchestration: "available" | "sleeping_or_unavailable" | "not_configured" = "not_configured";
     if (n8n.configured && process.env.N8N_WEBHOOK_URL) {
       try {
