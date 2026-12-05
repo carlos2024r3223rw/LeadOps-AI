@@ -15,6 +15,10 @@ export interface SystemHealth {
   delivery: "gmail" | "simulated";
   orchestration: "n8n" | "inline";
 }
+export interface SystemChecks {
+  storage: "available" | "unavailable" | "simulated";
+  orchestration: "available" | "sleeping_or_unavailable" | "not_configured" | "simulated";
+}
 
 const API_URL = import.meta.env.VITE_API_URL ?? (import.meta.env.PROD ? "" : "http://localhost:3001");
 let accessToken: string | undefined;
@@ -59,6 +63,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   health: () => request<SystemHealth>("/health"),
+  systemChecks: () => request<{ data: SystemChecks }>("/v1/system/checks"),
   startDemo: () => request<{ data: { sessionId: string; expiresAt: string; mode: "isolated_demo" } }>("/v1/demo/session", { method: "POST" }),
   currentAccess: () => request<{ data: { mode: "admin" | "demo"; role: string; email?: string } }>("/v1/auth/me"),
   listLeads: () => request<{ data: Lead[] }>("/v1/leads"),

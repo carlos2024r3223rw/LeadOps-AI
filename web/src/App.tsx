@@ -5,11 +5,11 @@ import {
   MoreHorizontal, Play, RefreshCw, Search, Send, Settings, ShieldCheck, Sparkles,
   TriangleAlert, UserRound, UsersRound, X, XCircle,
 } from "lucide-react";
-import { api, clearApiAccess, useAdminToken, useDemoSession, type GmailStatus, type SystemHealth } from "./api";
+import { api, clearApiAccess, useAdminToken, useDemoSession, type GmailStatus, type SystemChecks, type SystemHealth } from "./api";
 import { supabase } from "./supabase";
 import type { Lead, LeadStatus } from "./types";
 
-type View = "inbox" | "summary" | "form" | "executions" | "team" | "settings";
+type View = "inbox" | "summary" | "form" | "executions" | "team" | "settings" | "onboarding";
 type AccessMode = "loading" | "guest" | "demo" | "admin";
 type Language = "es" | "en";
 
@@ -55,6 +55,7 @@ function Sidebar({ view, onView, open, onClose, mode, userEmail, onLogout, revie
     <aside className={`sidebar ${open ? "open" : ""}`}>
       <div className="sidebar-top"><Logo /><button className="icon-button mobile-only" onClick={onClose} aria-label="Cerrar menú"><X size={20} /></button></div>
       <nav className="nav-list" aria-label="Navegación principal">
+        <button className={view === "onboarding" ? "active" : ""} onClick={() => go("onboarding")}><CheckCircle2 size={18}/>{bilingual(language, "Primeros pasos", "Get started")}</button>
         <button className={view === "inbox" ? "active" : ""} onClick={() => go("inbox")}><Inbox size={18} />{bilingual(language, "Bandeja", "Inbox")}<span className="nav-count">{reviewCount}</span></button>
         <button className={view === "summary" ? "active" : ""} onClick={() => go("summary")}><LayoutDashboard size={18} />{bilingual(language, "Resumen", "Overview")}</button>
         <button onClick={() => go("form")} className={view === "form" ? "active" : ""}><FileText size={18} />{bilingual(language, "Formulario público", "Public form")}</button>
@@ -156,7 +157,21 @@ function InboxView({ leads, loading, selected, onSelect }: { leads: Lead[]; load
   </div>;
 }
 
-function SummaryView({ leads, onOpen }: { leads: Lead[]; onOpen: (lead: Lead) => void }) {
+function exportLeads(leads: Lead[]) {
+  const columns = ["reference", "name", "email", "company", "service", "status", "priority", "classification", "created_at", "approved_at", "sent_at", "ai_cost_usd"];
+  const safe = (value: string | number | undefined) => {
+    const raw = String(value ?? "");
+    const escaped = /^[\s]*[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+    return `"${escaped.replaceAll('"', '""')}"`;
+  };
+  const rows = leads.map((lead) => [lead.reference, lead.name, lead.email, lead.company, lead.service, lead.status, lead.assessment?.priority, lead.assessment?.classification, lead.createdAt, lead.approvedAt, lead.sentAt, lead.executions.reduce((sum, execution) => sum + execution.estimatedCostUsd, 0).toFixed(6)]);
+  const csv = `\uFEFF${columns.join(",")}\r\n${rows.map((row) => row.map(safe).join(",")).join("\r\n")}`;
+  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  const link = document.createElement("a"); link.href = url; link.download = `leadops-leads-${new Date().toISOString().slice(0, 10)}.csv`; link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function SummaryView({ leads, onOpen, mode }: { leads: Lead[]; onOpen: (lead: Lead) => void; mode: "demo" | "admin" }) {
   const { language } = useLanguage();
   const review = leads.filter((lead) => lead.status === "needs_review").length;
   const sent = leads.filter((lead) => lead.status === "sent").length;
@@ -164,10 +179,22 @@ function SummaryView({ leads, onOpen }: { leads: Lead[]; onOpen: (lead: Lead) =>
   const executions = leads.flatMap((lead) => lead.executions);
   const tokens = executions.reduce((sum, execution) => sum + execution.inputTokens + execution.outputTokens, 0);
   const cost = executions.reduce((sum, execution) => sum + execution.estimatedCostUsd, 0);
+  const processed = leads.filter((lead) => lead.assessment).length;
+  const approved = leads.filter((lead) => Boolean(lead.approvedAt)).length;
+  const successful = executions.filter((execution) => execution.status === "succeeded" && execution.latencyMs > 0);
+  const averageSeconds = successful.length ? (successful.reduce((sum, execution) => sum + execution.latencyMs, 0) / successful.length / 1000).toFixed(1) : "—";
+  const breakdown = (keys: string[], count: (lead: Lead) => string | undefined) => keys.map((key) => ({ key, value: leads.filter((lead) => count(lead) === key).length }));
+  const byService = breakdown(["wordpress", "woocommerce", "shopify", "other"], (lead) => lead.service);
+  const byPriority = breakdown(["urgent", "high", "medium", "low"], (lead) => lead.assessment?.priority);
+  const errors = leads.flatMap((lead) => lead.executions.filter((execution) => execution.status === "failed").map((execution) => ({ lead, execution })));
   return <section className="workspace-page"><div className="page-intro"><div><span className="eyebrow">{bilingual(language, "PANORAMA OPERATIVO", "OPERATIONS OVERVIEW")}</span><h1>{bilingual(language, "Resumen", "Overview")}</h1><p>{bilingual(language, "Estado actual de recepción, revisión y automatización.", "Current intake, review, and automation status.")}</p></div></div>
-    <div className="overview-grid"><article><span>{bilingual(language, "Leads totales", "Total leads")}</span><strong>{leads.length}</strong><small>{bilingual(language, "En esta sesión", "In this session")}</small></article><article><span>{bilingual(language, "Por revisar", "Needs review")}</span><strong>{review}</strong><small className="warm">{bilingual(language, "Acción humana", "Human action")}</small></article><article><span>{bilingual(language, "Envíos simulados", "Simulated sends")}</span><strong>{sent}</strong><small className="good">{bilingual(language, "Aprobados", "Approved")}</small></article><article><span>{bilingual(language, "Con errores", "With errors")}</span><strong>{failed}</strong><small>{bilingual(language, "Reintentables", "Retryable")}</small></article></div>
+    <div className="results-heading"><span className={mode === "demo" ? "data-badge simulated" : "data-badge"}>{mode === "demo" ? bilingual(language, "Datos ficticios · sesión demo", "Fictitious data · demo session") : bilingual(language, "Datos reales · cuenta privada", "Real data · private account")}</span><button className="button secondary compact" onClick={() => exportLeads(leads)} disabled={!leads.length}>{bilingual(language, "Exportar CSV", "Export CSV")}</button></div>
+    <div className="results-grid"><article><span>{bilingual(language, "Leads procesados", "Processed leads")}</span><strong>{processed}</strong></article><article><span>{bilingual(language, "Tiempo medio de análisis", "Average analysis time")}</span><strong>{averageSeconds}{successful.length ? " s" : ""}</strong></article><article><span>{bilingual(language, "Borradores aprobados", "Approved drafts")}</span><strong>{approved}</strong></article><article><span>{bilingual(language, "Intentos con error", "Failed attempts")}</span><strong>{errors.length}</strong></article></div>
+    <div className="overview-grid"><article><span>{bilingual(language, "Leads totales", "Total leads")}</span><strong>{leads.length}</strong><small>{mode === "demo" ? bilingual(language, "En esta sesión", "In this session") : bilingual(language, "Cuenta privada", "Private account")}</small></article><article><span>{bilingual(language, "Por revisar", "Needs review")}</span><strong>{review}</strong><small className="warm">{bilingual(language, "Acción humana", "Human action")}</small></article><article><span>{mode === "demo" ? bilingual(language, "Envíos simulados", "Simulated sends") : bilingual(language, "Correos enviados", "Emails sent")}</span><strong>{sent}</strong><small className="good">{bilingual(language, "Aprobados", "Approved")}</small></article><article><span>{bilingual(language, "Con errores", "With errors")}</span><strong>{failed}</strong><small>{bilingual(language, "Reintentables", "Retryable")}</small></article></div>
     <div className="overview-columns"><div className="page-card"><div className="page-card-head"><div><h2>{bilingual(language, "Actividad reciente", "Recent activity")}</h2><p>{bilingual(language, "Últimos leads recibidos", "Latest received leads")}</p></div></div><div className="recent-list">{leads.slice(0,5).map((lead) => <button key={lead.id} onClick={() => onOpen(lead)}><span className="contact-initials">{lead.name.split(" ").map((part) => part[0]).slice(0,2).join("")}</span><div><strong>{lead.name}</strong><small>{serviceLabels[lead.service]} · {lead.company || lead.email}</small></div><StatusPill status={lead.status}/><ArrowRight size={16}/></button>)}</div></div>
       <div className="page-card automation-card"><div className="page-card-head"><div><h2>{bilingual(language, "Uso de automatización", "Automation usage")}</h2><p>{bilingual(language, "Consumo acumulado de IA", "Accumulated AI usage")}</p></div><Sparkles size={20}/></div><div className="automation-number"><strong>{tokens.toLocaleString()}</strong><span>tokens</span></div><div className="usage-row"><span>{bilingual(language, "Ejecuciones", "Executions")}</span><b>{executions.length}</b></div><div className="usage-row"><span>{bilingual(language, "Costo estimado", "Estimated cost")}</span><b>${cost.toFixed(4)}</b></div><div className="usage-row"><span>{bilingual(language, "Flujo", "Workflow")}</span><b>{bilingual(language, "Aprobación humana", "Human approval")}</b></div></div></div>
+    <div className="results-columns"><div className="page-card result-card"><h2>{bilingual(language, "Leads por servicio", "Leads by service")}</h2>{byService.map(({key,value}) => <div className="result-bar" key={key}><span>{serviceLabels[key as keyof typeof serviceLabels]}</span><div><i style={{width: `${leads.length ? value / leads.length * 100 : 0}%`}}/></div><strong>{value}</strong></div>)}</div><div className="page-card result-card"><h2>{bilingual(language, "Prioridad calculada", "Calculated priority")}</h2>{byPriority.map(({key,value}) => <div className="result-bar" key={key}><span>{bilingual(language, ({urgent:"Urgente",high:"Alta",medium:"Media",low:"Baja"} as Record<string,string>)[key] ?? key,key)}</span><div><i style={{width: `${processed ? value / processed * 100 : 0}%`}}/></div><strong>{value}</strong></div>)}</div></div>
+    {errors.length > 0 && <div className="page-card result-card error-list"><h2>{bilingual(language, "Errores recientes", "Recent errors")}</h2>{errors.slice(-3).reverse().map(({lead,execution}) => <button key={execution.id} onClick={() => onOpen(lead)}><TriangleAlert size={16}/><span>{lead.reference} · {lead.name}<small>{execution.error || bilingual(language, "Análisis fallido; abre el lead para reintentar.", "Analysis failed; open the lead to retry.")}</small></span><ArrowRight size={15}/></button>)}</div>}
   </section>;
 }
 
@@ -205,6 +232,35 @@ function SettingsView({ mode }: { mode: "demo" | "admin" }) {
   }
   const gmailLabel = mode === "demo" || gmail.mode === "simulated" ? bilingual(language, "Simulado", "Simulated") : gmail.connected ? gmail.accountEmail || bilingual(language, "Conectado", "Connected") : gmail.configured ? bilingual(language, "Listo para conectar", "Ready to connect") : bilingual(language, "Pendiente de credenciales", "Credentials required");
   return <section className="workspace-page"><div className="page-intro"><div><span className="eyebrow">{bilingual(language, "PREFERENCIAS", "PREFERENCES")}</span><h1>{bilingual(language, "Configuración", "Settings")}</h1><p>{bilingual(language, "Personaliza la experiencia y revisa las integraciones.", "Customize the experience and review integrations.")}</p></div></div><div className="settings-layout"><div className="page-card settings-card"><div><h2>{bilingual(language, "Idioma de la interfaz", "Interface language")}</h2><p>{bilingual(language, "Se guarda en este dispositivo. El idioma del correo se elige por cada lead.", "Saved on this device. Email language is selected per lead.")}</p></div><div className="language-picker" role="group" aria-label="Language"><button className={language === "es" ? "active" : ""} onClick={() => setLanguage("es")}><span>ES</span><strong>Español</strong></button><button className={language === "en" ? "active" : ""} onClick={() => setLanguage("en")}><span>EN</span><strong>English</strong></button></div></div><div className="page-card integrations-card"><h2>{bilingual(language, "Integraciones", "Integrations")}</h2><div><span><Database size={17}/>Supabase</span><em className="connected">{bilingual(language, "Conectado", "Connected")}</em></div><div><span><Sparkles size={17}/>Gemini</span><em className={mode === "demo" ? "simulated" : "connected"}>{mode === "demo" ? bilingual(language, "Simulado", "Simulated") : bilingual(language, "Conectado", "Connected")}</em></div><div className="gmail-integration"><span><Send size={17}/>Gmail<small>{gmailLabel}</small></span>{mode === "admin" && gmail.mode === "real" && gmail.configured ? <button className="button secondary compact" disabled={gmailBusy} onClick={connectGmail}>{gmailBusy ? bilingual(language, "Abriendo…", "Opening…") : gmail.connected ? bilingual(language, "Reconectar", "Reconnect") : bilingual(language, "Conectar", "Connect")}</button> : <em className={mode === "demo" || gmail.mode === "simulated" ? "simulated" : ""}>{gmailLabel}</em>}</div>{gmailMessage && <p className="integration-message">{gmailMessage}</p>}<div><span><Activity size={17}/>n8n</span><em className={health?.orchestration === "n8n" ? "connected" : ""}>{health?.orchestration === "n8n" ? bilingual(language, "Conectado", "Connected") : bilingual(language, "Pendiente", "Pending")}</em></div></div></div></section>;
+}
+
+function OnboardingView({ mode, onView }: { mode: "demo" | "admin"; onView: (view: View) => void }) {
+  const { language } = useLanguage();
+  const [health, setHealth] = useState<SystemHealth>();
+  const [gmail, setGmail] = useState<GmailStatus>();
+  const [healthError, setHealthError] = useState("");
+  const [checks, setChecks] = useState<SystemChecks>();
+  useEffect(() => {
+    api.health().then(setHealth).catch((error) => setHealthError(error instanceof Error ? error.message : "API unavailable"));
+    if (mode === "admin") {
+      api.gmailStatus().then(({data}) => setGmail(data)).catch(() => setGmail(undefined));
+      api.systemChecks().then(({data}) => setChecks(data)).catch((error) => setHealthError(error instanceof Error ? error.message : "System checks unavailable"));
+    }
+  }, [mode]);
+  const steps = [
+    { title: "Supabase", ready: mode === "demo" || checks?.storage === "available", detail: mode === "demo" ? bilingual(language, "La demo usa datos ficticios separados.", "The demo uses separate fictitious data.") : bilingual(language, "Configura SUPABASE_URL y SUPABASE_SECRET_KEY en la API; crea un usuario con rol de administrador en Supabase Auth.", "Set SUPABASE_URL and SUPABASE_SECRET_KEY in the API; create an administrator user in Supabase Auth.") },
+    { title: "Gemini", ready: mode === "demo" || health?.mode === "gemini", detail: mode === "demo" ? bilingual(language, "Clasificación simulada para explorar el flujo.", "Simulated classification for exploring the flow.") : bilingual(language, "Añade GEMINI_API_KEY solo en la API para generar análisis estructurados.", "Add GEMINI_API_KEY only to the API for structured analysis.") },
+    { title: "n8n", ready: mode === "demo" || checks?.orchestration === "available", detail: mode === "demo" ? bilingual(language, "Automatización simulada en esta sesión.", "Automation is simulated in this session.") : bilingual(language, "Publica el workflow importado y configura N8N_WEBHOOK_URL y N8N_SHARED_SECRET en la API. En Render Free puede dormir; la API procesa el lead con su alternativa segura.", "Publish the imported workflow and set N8N_WEBHOOK_URL and N8N_SHARED_SECRET in the API. Render Free may sleep; the API processes leads with its safe fallback.") },
+    { title: "Gmail", ready: mode === "demo" || Boolean(gmail?.connected), detail: mode === "demo" ? bilingual(language, "Los envíos son simulados; nadie recibe correos.", "Delivery is simulated; no one receives email.") : gmail?.mode === "simulated" ? bilingual(language, "Activa GMAIL_DELIVERY_MODE=real y configura OAuth en la API; después conecta la cuenta desde Configuración.", "Enable GMAIL_DELIVERY_MODE=real and configure OAuth in the API; then connect the account in Settings.") : bilingual(language, "Conecta tu cuenta desde Configuración. Solo se envía un correo después de aprobar el borrador.", "Connect your account in Settings. Email is sent only after approving a draft.") },
+  ];
+  return <section className="workspace-page"><div className="page-intro"><div><span className="eyebrow">{bilingual(language,"GUÍA DE CONFIGURACIÓN","SETUP GUIDE")}</span><h1>{bilingual(language,"Primeros pasos","Get started")}</h1><p>{bilingual(language,"Sigue el estado de cada integración y recorre el flujo.","See each integration's status and walk through the flow.")}</p></div></div>
+    <span className={mode === "demo" ? "data-badge simulated" : "data-badge"}>{mode === "demo" ? bilingual(language,"Demo: integraciones simuladas","Demo: simulated integrations") : bilingual(language,"Cuenta privada","Private account")}</span>
+    {healthError && <div className="error-banner"><TriangleAlert size={18}/><div><strong>{bilingual(language,"La API no responde","API unavailable")}</strong><span>{healthError}</span></div></div>}
+    {mode === "admin" && checks?.storage === "unavailable" && <div className="error-banner" role="alert"><TriangleAlert size={18}/><div><strong>{bilingual(language,"Supabase no responde","Supabase unavailable")}</strong><span>{bilingual(language,"Revisa el estado del proyecto y las credenciales en la API.","Check the project status and API credentials.")}</span></div></div>}
+    {mode === "admin" && checks?.orchestration === "sleeping_or_unavailable" && <div className="error-banner" role="status"><TriangleAlert size={18}/><div><strong>{bilingual(language,"n8n está dormido o no responde","n8n is asleep or unavailable")}</strong><span>{bilingual(language,"Render puede despertarlo; mientras tanto el procesamiento alternativo sigue disponible.","Render may wake it; inline processing remains available meanwhile.")}</span></div></div>}
+    <div className="setup-grid">{steps.map((step, index) => <article className="page-card setup-step" key={step.title}><span className="setup-index">0{index+1}</span><div><h2>{step.title}</h2><p>{step.detail}</p></div><span className={step.ready ? "data-badge" : "data-badge pending"}>{step.ready ? bilingual(language,"Listo","Ready") : bilingual(language,"Pendiente","Pending")}</span>{step.title === "Gmail" && mode === "admin" && <button className="button secondary compact" onClick={() => onView("settings")}>{bilingual(language,"Abrir configuración","Open settings")}</button>}</article>)}</div>
+    <div className="page-card setup-next"><h2>{bilingual(language,"Prueba el recorrido","Try the flow")}</h2><p>{bilingual(language,"Crea un lead, abre su evaluación en la bandeja, edita el borrador y aprueba. En la demo el correo es siempre simulado.","Create a lead, review its assessment in the inbox, edit the draft and approve it. Email is always simulated in the demo.")}</p><button className="button primary compact" onClick={() => onView("form")}>{bilingual(language,"Crear lead de prueba","Create a test lead")}</button></div>
+  </section>;
 }
 
 function PublicForm({ onCreated, onBack, workspace = false }: { onCreated?: (lead: Lead) => void; onBack: () => void; workspace?: boolean }) {
@@ -266,7 +322,7 @@ function LoadingAccess() {
 }
 
 function AppContent() {
-  const [view, setView] = useState<View>("inbox");
+  const [view, setView] = useState<View>("onboarding");
   const [access, setAccess] = useState<AccessMode>("loading");
   const [guestPage, setGuestPage] = useState<"landing" | "login" | "form">("landing");
   const [accessError, setAccessError] = useState("");
@@ -324,7 +380,7 @@ function AppContent() {
       const result = await api.startDemo();
       sessionStorage.setItem("leadops_demo_session", result.data.sessionId);
       useDemoSession(result.data.sessionId);
-      setView("inbox"); setSelectedId(undefined); setAccess("demo");
+      setView("onboarding"); setSelectedId(undefined); setAccess("demo");
     } catch (error) { setAccessError(error instanceof Error ? error.message : "No se pudo iniciar la demo"); }
     finally { setStartingDemo(false); }
   }
@@ -347,7 +403,8 @@ function AppContent() {
   if (view === "form") return <PublicForm workspace onCreated={upsert} onBack={() => setView("inbox")}/>;
   const reviewCount = leads.filter((lead) => lead.status === "needs_review").length;
   let page;
-  if (view === "summary") page = <SummaryView leads={leads} onOpen={(lead) => { setSelectedId(lead.id); setView("inbox"); }}/>;
+  if (view === "summary") page = <SummaryView leads={leads} mode={access} onOpen={(lead) => { setSelectedId(lead.id); setView("inbox"); }}/>;
+  else if (view === "onboarding") page = <OnboardingView mode={access} onView={setView}/>;
   else if (view === "executions") page = <ExecutionsView leads={leads}/>;
   else if (view === "team") page = <TeamView mode={access} userEmail={userEmail}/>;
   else if (view === "settings") page = <SettingsView mode={access}/>;

@@ -71,6 +71,22 @@ export async function buildApp(
       orchestration: n8n.configured ? "n8n" : "inline",
     };
   });
+  app.get("/v1/system/checks", async (request, reply) => {
+    const context = await protectedContext(request, reply);
+    if (!context) return;
+    if (context.mode === "demo") return { data: { storage: "simulated", orchestration: "simulated" } };
+    let storage: "available" | "unavailable" = "available";
+    try { await configuredStore.list(); } catch { storage = "unavailable"; }
+    let orchestration: "available" | "sleeping_or_unavailable" | "not_configured" = "not_configured";
+    if (n8n.configured && process.env.N8N_WEBHOOK_URL) {
+      try {
+        const healthUrl = new URL("/healthz", process.env.N8N_WEBHOOK_URL);
+        const response = await fetch(healthUrl, { signal: AbortSignal.timeout(6000) });
+        orchestration = response.ok ? "available" : "sleeping_or_unavailable";
+      } catch { orchestration = "sleeping_or_unavailable"; }
+    }
+    return { data: { storage, orchestration } };
+  });
   app.post("/v1/demo/session", async () => {
     const session = await demoSessions.create();
     return { data: { sessionId: session.id, expiresAt: session.expiresAt, mode: "isolated_demo" } };

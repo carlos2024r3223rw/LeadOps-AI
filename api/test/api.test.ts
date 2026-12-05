@@ -29,6 +29,17 @@ test("health confirms safe demo delivery", async () => {
   await app.close();
 });
 
+test("system checks require access and keep the demo isolated", async () => {
+  const app = await buildApp(new DemoStore());
+  const anonymous = await app.inject({ method: "GET", url: "/v1/system/checks" });
+  assert.equal(anonymous.statusCode, 401);
+  const headers = await createDemoAccess(app);
+  const demo = await app.inject({ method: "GET", url: "/v1/system/checks", headers });
+  assert.equal(demo.statusCode, 200);
+  assert.deepEqual(demo.json().data, { storage: "simulated", orchestration: "simulated" });
+  await app.close();
+});
+
 test("repeated intake returns the same lead", async () => {
   const app = await buildApp(new DemoStore());
   const first = await app.inject({ method: "POST", url: "/v1/public/leads", payload: validLead });
